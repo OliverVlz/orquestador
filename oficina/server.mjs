@@ -228,7 +228,7 @@ function leerProcesos(forzar = false) {
     process.platform === 'win32'
       ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
           `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ForEach-Object { $c = if ($_.CreationDate) { [long]($_.CreationDate.ToUniversalTime() - [datetime]'1970-01-01').TotalMilliseconds } else { 0 }; '{0}|{1}|{2}|{3}|{4}' -f $_.ProcessId, ($_.UserModeTime + $_.KernelModeTime), $_.WorkingSetSize, $c, $_.CommandLine }`]]
-      : ['ps', ['-eo', 'pid=,time=,etimes=,rss=,args=']];
+      : ['ps', ['-eo', 'pid=,time=,etime=,rss=,args=']];
   leyendo = new Promise((ok) => {
     execFile(exe, args, { encoding: 'buffer', timeout: 15_000, windowsHide: true, maxBuffer: 8 << 20 }, (err, stdout) => {
       leyendo = null;
@@ -243,9 +243,9 @@ function leerProcesos(forzar = false) {
           const creado = Number(m[4] || 0);
           [pid, cpu, memMb, edadMin, cmd] = [m[1], Number(m[2] || 0) / 1e7, Number(m[3] || 0) / 1024 ** 2, creado ? (ahora - creado) / 60_000 : null, m[5]];
         } else {
-          const m = /^\s*(\d+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(linea);
+          const m = /^\s*(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(.*)$/.exec(linea);
           if (!m) return [];
-          [pid, cpu, memMb, edadMin, cmd] = [m[1], segundosPs(m[2]), Number(m[4]) / 1024, Number(m[3]) / 60, m[5]];
+          [pid, cpu, memMb, edadMin, cmd] = [m[1], segundosPs(m[2]), Number(m[4]) / 1024, segundosPs(m[3]) / 60, m[5]];
         }
         vistos.set(pid, cpu);
         return [{ pid, cpuDelta: cpuPrevia.has(pid) ? cpu - cpuPrevia.get(pid) : null, memMb: Math.round(memMb), edadMin, cmd }];
