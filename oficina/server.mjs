@@ -280,6 +280,10 @@ async function faseDe(id, repo, cfg, eventos) {
   // Un reviewer vivo es otro proceso: el ticket se ve «En revisión» (aparece el revisor junto al escritorio).
   if (rolVivo === 'reviewer' && !fase.done && fase.modo !== 'libre')
     return { ...fase, ...act, pct: Math.max(fase.pct, 65), fase: 'En revisión', modo: 'revisando', vivo, rolVivo, atascado: false };
+  // Un implementer vivo siempre se ve trabajando, aunque el ticket ya esté aprobado o en QA (p. ej. resolviendo un
+  // conflicto en la rama de pruebas).
+  if (rolVivo === 'implementer' && !fase.done && ['libre', 'esperando'].includes(fase.modo))
+    return { ...fase, ...act, modo: 'trabajando', fase: fase.pct >= 55 ? `Resolviendo · ${fase.fase}` : fase.fase, vivo, rolVivo, atascado: false };
   // «Trabajando» solo con un worker vivo o pruebas corriendo; sin eso el ticket está detenido (p. ej. tras un reinicio).
   if (['trabajando', 'revisando'].includes(fase.modo) && !vivo && !act.pruebas)
     return { ...fase, ...act, modo: 'detenido', fase: `Detenido · ${fase.fase}`, vivo, atascado: false };

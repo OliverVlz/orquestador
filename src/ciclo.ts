@@ -613,7 +613,12 @@ export function cmdPr(cfg: Config, id: number, flags: Flags): void {
     // Si la rama ya tiene un PR, no se abre otro: si sigue activo se empujan los commits nuevos (p. ej. la mezcla
     // de la base tras un conflicto); si ya se completó, no se empuja (recrearía la rama borrada).
     const previo = prOfBranch(p, repo.repository, branch);
-    const vivo = previo && previo.status !== 'abandoned' ? previo : null;
+    // Un PR ya completado no cuenta si la rama avanzó después de él: ese trabajo nuevo necesita su propio PR.
+    const avanzo =
+      previo?.status === 'completed' && Boolean(previo.sourceCommit) &&
+      Number(git(['rev-list', '--count', `${previo.sourceCommit}..${branch}`], repo.path).stdout.trim() || 0) > 0;
+    if (avanzo) log(`  ${repo.dir}: el PR ${previo?.pullRequestId} ya se completó, pero la rama tiene commits posteriores: se abre uno nuevo.`);
+    const vivo = previo && previo.status !== 'abandoned' && !avanzo ? previo : null;
     if (!vivo || vivo.status === 'active') gitWrite(['push', '-u', 'origin', branch], repo.path, `empujar ${branch}`);
     const pr =
       vivo ?? createPr(p, { repository: repo.repository, source: branch, title, description, workItem: id, autoComplete: Boolean(tested) });
