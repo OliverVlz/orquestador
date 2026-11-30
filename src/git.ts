@@ -124,8 +124,20 @@ export function commitsAhead(dir: string, base: string): Array<[string, string]>
     .map((line) => line.split('\t') as [string, string]);
 }
 
-export const lastCommitTime = (dir: string, ref = 'HEAD'): number =>
-  Number(git(['log', '-1', '--format=%ct', ref], dir).stdout.trim());
+/**
+ * Hora del último commit que cuenta como código nuevo para la revisión. Un merge de la base sin cambios propios
+ * (fusión limpia: `git show --cc` vacío) no trae nada que revisar; uno con conflictos resueltos a mano, sí.
+ */
+export const lastCommitTime = (dir: string, ref = 'HEAD'): number => {
+  const filas = git(['log', '-40', '--format=%H %P|%ct', ref], dir).stdout.split('\n').filter(Boolean);
+  for (const fila of filas) {
+    const [cabeza = '', hora = '0'] = fila.split('|');
+    const [sha = '', ...padres] = cabeza.trim().split(' ');
+    const mergeLimpio = padres.length > 1 && git(['show', '--cc', '--format=', sha], dir).stdout.trim() === '';
+    if (!mergeLimpio) return Number(hora);
+  }
+  return Number(git(['log', '-1', '--format=%ct', ref], dir).stdout.trim());
+};
 
 /** Copia los archivos locales sin versionar que la app necesita para arrancar. */
 export function prepareWorktree(repo: RepoCfg, dir: string): void {

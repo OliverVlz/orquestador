@@ -71,6 +71,48 @@ Trabajas **solo** dentro de tu carpeta de trabajo. Fuera de ella solo escribes t
   defecto y un comentario corto, en el mismo commit; dilo en el informe. `.env.example` sí se edita;
   `.env` **no**: lo mantiene el coordinador con `env --sync`.
 
+## Defectos que más vueltas han costado (revísalos antes del primer commit)
+
+Cada uno de estos hizo que un ticket volviera de la revisión. Recórrelos contra tu diff, uno por uno:
+
+- **Reutiliza antes de crear.** Antes de escribir un formateador (`formatDate`, `formatDay`, `formatMoney`/`formatCop`,
+  `formatBytes`…), componente, hook, helper, DTO, regla de dominio, puerto o constante, búscalo con `rg` en el repo y
+  en el de la base: en el front, `src/lib/utils` y `src/components/domain` y `ui` (StatusBadge, ProgressBar,
+  EmptyState, PageHeader, DataTable, TablePanel…); en el back, las reglas y servicios del módulo (`domain/<módulo>/rules`,
+  `application/<módulo>/services`) y los de módulos vecinos. Si existe, impórtalo; si existe en otro feature y es
+  genérico, muévelo a un lugar compartido (`lib/utils`, `components/domain`) y usa esa única copia desde los dos
+  sitios, sin copiar y pegar. Si de verdad necesitas una variante, di en impl.md qué cambia y por qué no sirve lo existente.
+  En impl.md deja una línea «Reutilicé: …» con lo que encontraste y usaste.
+
+- **Pie en cada commit.** Todos los commits de la rama, incluido el de pruebas o de formato, terminan con una línea
+  `Refs #<id>`. Revísalo con `git log --format=%B <base>..HEAD` antes de terminar: un pie que falta devuelve el ticket.
+
+- **Contrato OpenAPI completo.** En los `*.api-docs.ts` declara **todos** los códigos que el endpoint puede devolver
+  (400, 401, 403, 404, 409, 422, 429, y el `304` si usa ETag) y los headers (`If-None-Match`, `ETag`). Una acción
+  `POST` que no crea nada lleva `@HttpCode(HttpStatus.OK)`: Nest responde 201 por defecto y el contrato dice 200.
+  Regenera `openapi.json` y actualiza el `.md` del contrato (`documentacion/develop/contratos/`) si tu código se
+  aparta de él o añade un error.
+- **El DTO valida lo mismo que el dominio.** Si el caso de uso hace `trim()`, el DTO también (un motivo `"   "` no
+  puede llegar a un `CHECK` de la base y dar un 500). Una fecha sin hora es `@IsDateString` con formato `date`, no
+  un `datetime`. Un filtro vacío (`?state=`) o una lista separada por comas con partes vacías no puede romper.
+- **La lógica de negocio va en el dominio, nunca en un repositorio ni en un adaptador.** Antes de escribir un
+  `if` sobre estados o roles en infraestructura, busca (`rg`) si el dominio ya tiene la regla y reutilízala.
+- **Ningún id que llega del cliente se acepta sin comprobar.** Un documento, adjunto, versión o recurso recibido
+  por id debe verificarse: que sea del contrato o proyecto correcto, que lo haya cargado quien corresponde, que
+  su estado y versión vigente sean los esperados. Un 404 por alcance (cosa ajena) no es lo mismo que un 403 por
+  rol: elige el que dice el contrato y pruébalo.
+- **Estados y campos derivados coherentes.** Si una transición salta un estado, sella los campos que ese estado
+  habría dejado (`closed_at`, fechas, quién lo hizo). No dejes estados inalcanzables ni mensajes «próximo a
+  vencer» que los datos reales nunca disparan.
+- **Lo que renombras o mueves, búscalo en todo el repo.** Módulos compartidos (`calls`, `contracts`, `payments`,
+  `proposals`) los tocan varios tickets a la vez: antes de eliminar o mover una constante, un tipo o un export,
+  `rg` por sus usos; y corre `pnpm typecheck` después de fusionar la base.
+- **Sin borradores en la carpeta.** Nada de `progress/check-*.ts` ni scripts sueltos: `eslint .` los recorre y deja
+  `verify` en rojo. Bórralos antes de confirmar.
+- **Una prueba de `develop` en rojo que no es tuya** (p. ej. una lista de rutas permitidas que no incluye un
+  handler nuevo) bloquea a todos: corrígela en un commit aparte y mínimo, sin debilitar la prueba, y dilo en
+  «Decisiones».
+
 ## Si tienes una duda
 
 No te quedes esperando ni inventes. Termina con `ESTADO: BLOQUEADO` y clasifica el bloqueo:

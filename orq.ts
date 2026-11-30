@@ -29,6 +29,7 @@
  *   qa <id> --falla --text T       la prueba falló: queda en el ticket
  *   qa --reset [--repo carpeta]    rehace tu rama de pruebas desde la base
  *   pr <id> [--probado] [--repo carpeta] [--title T]   empuja y abre el PR; --probado: aprobado y en autocompletar
+ *   aceptar [--forzar]   abre solo el PR aprobado de lo ya aprobado y mezclado en qa (sin /qa-ok), de a uno por repo
  *   clean <id>                     borra las carpetas del ticket (la rama se conserva)
  *
  * Con la persona
@@ -46,7 +47,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { cmdClean, cmdFinish, cmdPr, cmdPublicarGuia, cmdQa, cmdStart, cmdTrabajar } from './src/ciclo.ts';
+import { cmdAceptar, cmdClean, cmdFinish, cmdPr, cmdPublicarGuia, cmdQa, cmdStart, cmdTrabajar } from './src/ciclo.ts';
 import { loadConfig } from './src/config.ts';
 import { cmdComment, cmdPendientes, cmdPregunta, cmdResponder } from './src/conversacion.ts';
 import { cmdDoctor, cmdEnv, cmdMotores, cmdSetup, cmdWorktrees } from './src/doctor.ts';
@@ -87,6 +88,7 @@ function main(): void {
     finish: () => cmdFinish(cfg, id(), flags),
     qa: () => cmdQa(cfg, flags.reset ? null : id(), flags),
     pr: () => cmdPr(cfg, id(), flags),
+    aceptar: () => cmdAceptar(cfg, flags),
     clean: () => cmdClean(cfg, id(), flags),
     pregunta: () => cmdPregunta(cfg, id(), flags),
     pendientes: () => cmdPendientes(cfg, flags),

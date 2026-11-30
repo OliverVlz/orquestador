@@ -69,6 +69,12 @@ export type Config = {
   alertaVueltas: number;
   /** Motor `motor:modelo[:esfuerzo]` al que se salta tras `escalarFuerteTras` vueltas. */
   motorFuerte: string;
+  /**
+   * Aceptación sin esperar el `/qa-ok` de la persona: con `automatica`, el orquestador abre el PR aprobado
+   * (`pr --probado`) de cada ticket ya aprobado por el reviewer y mezclado en la rama de pruebas, de a uno por repo.
+   * Con `exigirValidacionIa`, además pide `validacion-ia.md` en `PASÓ` y con capturas.
+   */
+  aceptacion: { automatica: boolean; exigirValidacionIa: boolean };
   /** Tu nombre para la rama de pruebas qa/<nombre> (local.json). */
   qa: string | null;
   /** La marca del panel: nombre, sigla del monograma y, si hay, logos propios (rutas del workspace). */
@@ -154,6 +160,7 @@ export function parseConfig(raw: RawConfig, workspace = WORKSPACE, local: { qa?:
     escalarFuerteTras: raw.escalarFuerteTras ?? 3,
     alertaVueltas: raw.alertaVueltas ?? 3,
     motorFuerte: raw.motorFuerte ?? 'claude:opus:medium',
+    aceptacion: { automatica: true, exigirValidacionIa: false, ...raw.aceptacion },
     proyectos,
     motores,
     qa,
