@@ -212,7 +212,7 @@ export function updateItem(
   azWrite(args, `ticket #${id}: ${description}`);
 }
 
-export type PullRequest = { pullRequestId: number; status: string };
+export type PullRequest = { pullRequestId: number; status: string; /** Último commit de la rama que entró al PR (para saber si la rama avanzó después). */ sourceCommit?: string };
 
 export function createPr(
   p: ProyectoCfg,
@@ -247,11 +247,12 @@ export function approvePr(p: ProyectoCfg, prId: number): void {
 
 export function prOfBranch(p: ProyectoCfg, repository: string, branch: string): PullRequest | null {
   try {
-    const list = azJson<PullRequest[]>([
+    const list = azJson<Array<PullRequest & { lastMergeSourceCommit?: { commitId?: string } }>>([
       'repos', 'pr', 'list', '--repository', repository, '--source-branch', branch,
       '--status', 'all', '--top', '1', '--project', p.ado.project, ...org(p),
     ]);
-    return list?.[0] ?? null;
+    const pr = list?.[0];
+    return pr ? { pullRequestId: pr.pullRequestId, status: pr.status, sourceCommit: pr.lastMergeSourceCommit?.commitId } : null;
   } catch {
     return null;
   }
@@ -264,14 +265,19 @@ export function prOfBranch(p: ProyectoCfg, repository: string, branch: string): 
  */
 export function prsPorRama(p: ProyectoCfg, repository: string): Map<string, PullRequest> | null {
   try {
-    const list = azJson<Array<PullRequest & { sourceRefName?: string }>>([
+    const list = azJson<Array<PullRequest & { sourceRefName?: string; lastMergeSourceCommit?: { commitId?: string } }>>([
       'repos', 'pr', 'list', '--repository', repository, '--status', 'all', '--top', '500',
       '--project', p.ado.project, ...org(p),
     ]);
     const out = new Map<string, PullRequest>();
     for (const pr of list ?? []) {
       const branch = pr.sourceRefName?.replace(/^refs\/heads\//, '');
-      if (branch && !out.has(branch)) out.set(branch, { pullRequestId: pr.pullRequestId, status: pr.status });
+      if (!branch) continue;
+      // Una rama puede tener varios PR (p. ej. uno viejo completado y otro nuevo): manda el activo y, si no hay,
+      // el más reciente.
+      const actual = out.get(branch);
+      const mejor = !actual || (pr.status === 'active' && actual.status !== 'active') || (pr.status === actual.status && pr.pullRequestId > actual.pullRequestId);
+      if (mejor) out.set(branch, { pullRequestId: pr.pullRequestId, status: pr.status, sourceCommit: pr.lastMergeSourceCommit?.commitId });
     }
     return out;
   } catch {

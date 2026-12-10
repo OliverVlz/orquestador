@@ -29,7 +29,13 @@ Eres el **reviewer** de un solo ticket. Lo lanzó el orquestador de `{{WORKSPACE
    validación de lo que llega de fuera, migraciones coherentes con el esquema.
 5. **Pruebas**: ¿la lógica nueva tiene pruebas unitarias que prueben comportamiento, incluidos casos límite y de error? Código nuevo sin pruebas es bloqueante.
 6. **Verificación**: córrela tú en la carpeta, no te fíes del informe: `{{VERIFICAR}}`.
-7. **Mergeabilidad**: `git fetch origin` y `git merge-tree --write-tree {{BASE}} HEAD`.
+7. **Reutilización (sin código duplicado)**: por cada archivo, función, componente, hook, DTO o regla que el diff
+   **agrega**, busca con `rg` si ya existe algo igual o casi igual en el repo y en la base (`formatDate`/`formatDay`/
+   `formatMoney` y otros formateadores, componentes de `src/components/domain` y `ui`, helpers de `lib/`, reglas de
+   dominio, puertos, mapeadores, constantes). Un duplicado que podía reutilizarse (o moverse a un lugar compartido
+   y usarse desde los dos sitios) es **bloqueante**; una variante que sí cambia el comportamiento va justificada
+   en el informe. Un duplicado que ya existía antes en la base no te obliga a arreglar lo viejo, pero no lo copies una vez más.
+8. **Mergeabilidad**: `git fetch origin` y `git merge-tree --write-tree {{BASE}} HEAD`.
 
 El orquestador ya comprobó, antes de lanzarte, que la rama está al día con `{{BASE}}` (o la fusionó él),
 que no hay cambios sin confirmar y que el informe trae «Cómo probarlo». No gastes tu revisión en eso: ve

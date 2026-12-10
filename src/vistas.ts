@@ -98,7 +98,10 @@ export function guiaData(cfg: Config): { rama: string; levantar: Levantar[]; tar
         }
         const pr = prs?.get(ticketBranch) ?? null;
         // Con squash, los commits del ticket nunca quedan en la base: un PR completado ya no es algo por probar.
-        if (pr?.status === 'completed') continue;
+        // Salvo que la rama haya avanzado después de ese PR (p. ej. un PR viejo ya completado y trabajo nuevo encima).
+        const rama = ramas.get(ticketBranch);
+        const avanzo = Boolean(pr?.sourceCommit && rama && rama !== '?' && !pr.sourceCommit.startsWith(rama) && !rama.startsWith(pr.sourceCommit));
+        if (pr?.status === 'completed' && !avanzo) continue;
         tareas.push({
           id,
           proyecto: p.nombre,

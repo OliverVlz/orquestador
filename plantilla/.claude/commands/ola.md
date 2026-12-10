@@ -13,4 +13,4 @@ Actúa como coordinador (`AGENTS.md`, sección 3).
    `finish` y `qa`.
 6. Termina con la guía (`/que-probar`).
 
-No abras PR en esta fase: salen con `/qa-ok <id>` cuando la persona acepta.
+No abras PR en esta fase: salen solos (`pr <id> --probado`) cuando la validación IA del ticket en la rama de pruebas no trae `[✘]`; ver «La prueba en la rama de pruebas» en `AGENTS.md`.

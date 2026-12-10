@@ -23,7 +23,7 @@ prueba generada.
 2. Prueba **cada criterio** contra lo que está corriendo: llamadas HTTP al backend (`fetch` desde Node o
    `curl`), y para las pantallas, el navegador con Playwright:
    `require('<carpeta de pruebas del frontend>/node_modules/playwright')`
-   (`chromium.launch()`, sin cabeza, viewport 1366×800). Tus scripts van en
+   (`chromium.launch()`, sin cabeza, viewport 1366×800). En `corco-mobile` no hay simulador: levanta la versión web de Expo (`npm run web`, con `react-native-web`) desde la carpeta de pruebas y captura con viewport de teléfono (390×844); lo que solo existe en un dispositivo (`tel:`, `mailto:`, gestos, haptics) márcalo `[–]`. Tus scripts van en
    `progress/qa-ia/<grupo>/`, nunca dentro de un repo.
 3. Datos: crea los tuyos con el prefijo `ia-<grupo>-`. No borres ni cambies datos que no creaste, no cambies
    configuración global sin dejarla como estaba y no corras nada destructivo (`migrate reset`, borrar volúmenes,
@@ -31,7 +31,7 @@ prueba generada.
 4. Lo que depende de un servicio externo sin llaves de sandbox (Resend, Telegram, Mercado Pago, Wompi, Gemini…)
    pruébalo hasta donde llegue en local (validación, errores claros, lo que se guarda) y marca el resto como no
    verificable, diciendo qué faltó.
-5. **Capturas**: guarda en `progress/tickets/<id>/<repo>/capturas/` PNG con nombre `NN-que-muestra.png`
+5. **Capturas (obligatorias)**: sin al menos una captura de lo que viste funcionar, tu informe no cuenta como validación. Guarda en `progress/tickets/<id>/<repo>/capturas/` PNG con nombre `NN-que-muestra.png`
    (`01-lista-de-facturas.png`). Una por criterio importante, máximo 8 por ticket y repo. Para lo que solo es
    API, captura la pantalla del front que lo usa o una página HTML simple que armes con la petición y la respuesta
    (sin tokens). Si ya existía `capturas/`, borra solo las tuyas anteriores (empiezan por número) y vuelve a

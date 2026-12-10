@@ -8,7 +8,8 @@
 
 Los repos de uno o varios proyectos, uno al lado del otro. Por encima, un **orquestador** que toma tickets de Azure DevOps, los
 reparte a workers de IA (Claude, Codex, agy o Gemini, según la talla del ticket y la cuota que quede), junta lo
-aprobado en la rama de pruebas de la persona (`qa/<nombre>`) y abre el PR cuando ella lo acepta.
+aprobado en la rama de pruebas de la persona (`qa/<nombre>`), lo valida ahí con IA y, si pasa, abre el PR aprobado y en
+autocompletar, sin esperar a la persona.
 
 - Los proyectos y sus repos están en `orquestador/orquestador.json`. **Cada repo manda en su código**: sus
   reglas están en su `CLAUDE.md` / `AGENTS.md`.
@@ -98,7 +99,6 @@ y arrancar la ola, lanzar implementer y reviewer, relanzar tras `CAMBIOS`, `fini
 sesiones de Desktop de los workers y destrabar lo técnico (un lint roto de la rama base, un conflicto, una
 dependencia que falta) con el worker que tiene el contexto. Le preguntas solo:
 
-- para aceptar un ticket probado (`/qa-ok` → `pr --probado`);
 - las preguntas de negocio de los workers (`pregunta`);
 - lo que no tiene vuelta o cambia las reglas del equipo (borrar en Azure, políticas, subir cambios a otro repo).
 
@@ -123,8 +123,11 @@ del flujo) o a `.claude/settings.local.json` (si es de su PC) en vez de dejar qu
    reviewer. Desde `alertaVueltas` vueltas avisa: parte el ticket o replanéalo en vez de seguir ciclando.
 4. `CAMBIOS` → otra vez `trabajar … --rol implementer` (recibe los bloqueantes solo). Tras las vueltas que diga
    `escalarTras`, el orquestador sube solo al siguiente motor de la cadena.
-5. `APROBADO` → `finish <id>` (verifica y etiqueta) y `qa <id>` (mezcla en la rama de pruebas). Un conflicto lo
-   resuelve el implementer del ticket que llegó segundo: `trabajar … --text "resuelve el conflicto en worktrees/<grupo>/qa"`.
+5. `APROBADO` → `finish <id>` (verifica y etiqueta) y `qa <id>` (mezcla en la rama de pruebas). Un conflicto de la
+   mezcla lo resuelve `qa` solo: lanza al implementer del ticket con `--en-qa` (su carpeta de trabajo es la propia rama de
+   pruebas, así no choca con permisos de ruta), y si deja el merge confirmado sigue sin pedirte nada. Nunca le pidas a un
+   worker de otra carpeta que «vaya» a `worktrees/<grupo>/qa`: no puede (`cd` y lecturas fuera de su carpeta se le niegan).
+   Si `qa` no logra resolverlo (`--sin-resolver` o el worker falla), `trabajar <id> --rol implementer --en-qa --text "…"`.
 
 ### Cuando un worker se bloquea
 
@@ -137,33 +140,43 @@ del flujo) o a `.claude/settings.local.json` (si es de su PC) en vez de dejar qu
 - `negocio` (alcance, una regla, una aprobación): **no la respondes tú**. `pregunta <id> --text "…"` y sigue con
   los demás. Cuando la persona responde (`responder`), relanza con `--text`.
 
-### La prueba de la persona
+### La prueba en la rama de pruebas (la hace el orquestador)
 
-- **Validación IA (antes o a la par de la persona)**: levanta la rama de pruebas (`worktrees/<grupo>/qa`) back y
+- **Validación IA (obligatoria en cada ticket, con capturas)**: levanta la rama de pruebas (`worktrees/<grupo>/qa`) back y
   front contra una base aparte, sin tocar `.env` ni la base de desarrollo, deja en `progress/qa-ia/entorno.md`
   qué está corriendo y dónde (URLs, base, logs, de qué `.env` salen las credenciales) y lanza subagentes con
   `orquestador/roles/validador.md`, agrupando los tickets por área (back y front del mismo ticket
-  juntos). Cada uno deja `progress/tickets/<id>/<repo>/validacion-ia.md` y `capturas/`. El panel, la `guia` y el
-  tablero lo muestran. La IA **no reemplaza** el `/qa-ok` de la persona: solo le adelanta qué mirar.
+  juntos). Corre para **cada ticket y cada repo** (agrupar es solo para levantar el entorno una vez): cada uno deja
+  `progress/tickets/<id>/<repo>/validacion-ia.md` y `capturas/` (PNG de lo que el validador vio funcionar). En
+  `corco-mobile` el validador prueba la versión web de Expo (`npm run web`) con Playwright. El panel, la `guia` y el
+  tablero lo muestran. Esta validación es la que autoriza el PR: no hay que esperar el `/qa-ok` de la persona.
 - **Qué probar**: `guia` (se regenera sola al terminar `qa`, `pr` y `clean`; `progress/guia-pruebas.md`). Si un ticket pide un
   rol, la guía trae «Cuentas de prueba» con el usuario y cómo crear una cuenta de ese rol (`cuentas` en `orquestador.json`). Dáselo casi igual, con cada «Qué revisar» reducido a 2-4 comprobaciones y el orden
   para levantar (back antes que front).
-- **Aceptó** (`/qa-ok <id>` o lo dice expresamente): `pr <id> --probado`. Sale el PR aprobado a su nombre y en
-  autocompletar. Si dice que hay commits sin probar, no lo fuerces: `qa <id>` y pide otra prueba.
-- **El orden no cambia aunque tengas permiso para todo**: informe del reviewer (`review.md`) → rama de pruebas →
-  informe de la validación IA (`validacion-ia.md` y capturas) → la persona lo revisa en el panel
-  (`tablero --servir`, pestaña Pendientes) y acepta → PR creado y aprobado. Crear, votar y completar un PR ya no
-  pide confirmación; por eso el visto bueno de la persona en el panel es lo único que lo autoriza. Un PR sin
-  ticket (herramientas, documentación) sale cuando ella lo pide en la conversación.
-- **Falló** (`/qa-falla <id> <qué>`): `qa <id> --falla --text "…"` y de vuelta al implementer con `--text`.
+- **Aceptación automática** (`aceptacion.automatica` en `orquestador.json`, activa por defecto): el orquestador
+  aprueba cada ticket por su cuenta, sin esperar el `/qa-ok` de la persona. `qa <id>` termina corriendo `aceptar`,
+  que abre `pr <id> --probado` (PR aprobado y en autocompletar; el ticket termina en «Done» al entrar) para todo
+  ticket con reviewer `APROBADO`, `finish` hecho y mezclado en la rama de pruebas, en el orden en que se mezclaron,
+  **de a un PR activo por repo** (cuando uno entra, corre `aceptar` otra vez) y un apilado (`--sobre`) solo después
+  de que entre el PR de su base. Una validación IA en `FALLÓ` bloquea el ticket; con `aceptacion.exigirValidacionIa`
+  también hace falta `PASÓ` con `capturas/`. Si un PR queda con conflictos contra la base, lo resuelve el
+  implementer del ticket (fusiona la base, regenera los generados) y tú empujas la rama. No esperes ni pidas el
+  `/qa-ok`: sigue existiendo para que la persona acepte a mano o apague la regla (`aceptacion.automatica: false`).
+  Si hay commits sin probar en la rama del ticket, no lo fuerces: `qa <id>` de nuevo.
+- **El orden no cambia**: informe del reviewer (`review.md`, `APROBADO`) → rama de pruebas (`qa <id>`) →
+  `aceptar` (`pr <id> --probado`). Sin reviewer `APROBADO`, o con la validación IA en `FALLÓ`, no sale PR. Un PR
+  sin ticket (herramientas, documentación) sale cuando la persona lo pide en la conversación.
+- **Falló la validación IA** (o la persona dice `/qa-falla <id> <qué>`): `qa <id> --falla --text "…"` y de vuelta
+  al implementer con `--text`; después, otra vez reviewer → `qa` → validación.
 - Al cerrar la ola: `clean <id>` de los tickets cuyo PR entró, y `qa --reset` cuando no quede nada por probar.
 
 ## 4. Reglas duras
 
 - ❌ No edites código de ningún repo: lo hacen los workers en `worktrees/<grupo>/<id>`. Los checkouts principales se quedan
   limpios en su rama base.
-- ❌ No cierres tickets ni apruebes o completes un PR sin validación humana: `pr --probado` solo tras el
-  `/qa-ok <id>` de la persona para **ese** ticket, o si te lo pide expresamente.
+- ❌ No apruebes ni completes un PR sin revisión: `pr --probado` solo con el reviewer `APROBADO` y el ticket
+  mezclado en la rama de pruebas (lo hace `aceptar`, sin esperar a la persona; una validación IA con `[✘]` lo
+  bloquea). No cierres tickets a mano: el ticket pasa a «Done» cuando entra el PR.
 - ❌ No empujes `qa/<nombre>` ni abras un PR desde ella.
 - ❌ Nada de `--no-verify`, `git push --force`, `git reset --hard` ni `git worktree remove --force`.
 - ❌ Más tickets a la vez de los que dice `doctor`.

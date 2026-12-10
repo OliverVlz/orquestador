@@ -5,11 +5,13 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { esperarMemoria } from './ram.ts';
 import {
   approvePr,
   createPr,
   fetchItem,
   prOfBranch,
+  prsPorRama,
   prUrl,
   signed,
   summarize,
@@ -47,7 +49,8 @@ import {
   ticketBranch,
   worktreePath,
 } from './git.ts';
-import { readHistory, record, rondasDeCambios } from './historial.ts';
+import { boardState, readHistory, record, rondasDeCambios } from './historial.ts';
+import { leerValidacion } from './validacion.ts';
 import { binarioDe, correrMotor, motorPorNombre } from './motores/correr.ts';
 import { leerDictamen, leerInformeImpl, renderRol } from './roles.ts';
 import {
@@ -190,8 +193,13 @@ function otrosRepos(p: ProyectoCfg, meta: Meta, repo: RepoCfg): { repo: RepoCfg;
 }
 
 /** Las variables de entorno del repo para su worker; `{workspace}` es la carpeta del equipo. */
-function entornoDe(repo: RepoCfg): Record<string, string> {
-  return Object.fromEntries(Object.entries(repo.entorno ?? {}).map(([k, v]) => [k, v.replaceAll('{workspace}', WORKSPACE.split(String.fromCharCode(92)).join('/'))]));
+function entornoDe(repo: RepoCfg, id?: number): Record<string, string> {
+  const env = Object.fromEntries(Object.entries(repo.entorno ?? {}).map(([k, v]) => [k, v.replaceAll('{workspace}', WORKSPACE.split(String.fromCharCode(92)).join('/'))]));
+  // Un front que depende de un back que aún está en la rama de pruebas (no en la base) genera sus tipos desde ahí:
+  // progress/tickets/<id>/openapi-path guarda la ruta del openapi.json (se borra cuando el back entra a la base).
+  const propio = id === undefined ? '' : join(ticketDir(id), 'openapi-path');
+  if (propio && existsSync(propio) && 'OPENAPI_PATH' in env) env.OPENAPI_PATH = readFileSync(propio, 'utf8').trim();
+  return env;
 }
 
 /** El bloque que avisa de los otros repos del proyecto (la API y los contratos del back para el front). Siempre va. */
@@ -231,7 +239,10 @@ export function cmdTrabajar(cfg: Config, id: number, flags: Flags): Resultado {
   const p = proyectoDe(cfg, id, flags);
   const meta = readMeta(id) ?? fail(`#${id} no está iniciado: start ${id}`);
   const repo = unRepo(p, id, flags);
-  const cwd = worktreePath(repo, id);
+  // `--en-qa`: el worker trabaja DENTRO de la rama de pruebas (para resolver un conflicto de `qa`): ahí es su cwd, así no
+  // depende de permisos de ruta sobre una carpeta hermana. `qa` lo lanza solo cuando la mezcla choca.
+  const enQa = Boolean(flags['en-qa']);
+  const cwd = enQa ? ensureQaWorktree(repo, qaBranch(cfg), p.ramaBase) : worktreePath(repo, id);
   if (!existsSync(cwd)) fail(`No existe ${cwd}: start ${id}`);
   if (!existsSync(join(cwd, '.git'))) fail(`${cwd} existe pero ya no es un worktree (quedó solo lo que dejó clean, p. ej. node_modules): bórrala y corre start ${id} --repo ${repo.dir} para recrearlo sobre su rama.`);
   const work = repoWorkDir(id, repo);
@@ -301,7 +312,7 @@ export function cmdTrabajar(cfg: Config, id: number, flags: Flags): Resultado {
   }
 
   // Antes de gastar un worker: la rama al día con su base y los chequeos que no necesitan juicio.
-  const sync = sincronizarConBase(repo, cwd, base, entornoDe(repo));
+  const sync = enQa ? ({ estado: 'omitido', detalle: 'trabajo en la rama de pruebas' } as ReturnType<typeof sincronizarConBase>) : sincronizarConBase(repo, cwd, base, entornoDe(repo, id));
   if (sync.estado !== 'al-dia' && sync.estado !== 'omitido') log(`Sincronía con ${base}: ${sync.detalle}.`);
   const sinJuicio = (bloqueantes: string[], resultado: string, motivo: string): Resultado => {
     writeFileSync(informe, `DICTAMEN: CAMBIOS\nVERIFICACIÓN: no corrida (${motivo}; el orquestador no lanzó al reviewer)\n\n## Bloqueantes\n${bloqueantes.map((b, i) => `${i + 1}. ${b}`).join('\n')}\n`);
@@ -349,6 +360,7 @@ export function cmdTrabajar(cfg: Config, id: number, flags: Flags): Resultado {
     // La rama de pruebas del mismo repo (hermana de la carpeta del ticket): así el implementer puede resolver ahí un
     // conflicto de `qa` sin quedar BLOQUEADO(ruta).
     ...[resolve(dirname(work), 'qa')].filter((d) => existsSync(d)),
+    ...(enQa ? [worktreePath(repo, id)] : []),
     ...otrosRepos(p, meta, repo).map((o) => o.dir),
     ...flagText(flags, 'dir').split(',').map((d) => d.trim()).filter(Boolean),
   ];
@@ -400,12 +412,13 @@ export function cmdTrabajar(cfg: Config, id: number, flags: Flags): Resultado {
       const prompt = renderRol(rol, vars) + nota;
       const headBefore = shortHead(cwd);
       const started = Date.now();
+      if (!isDryRun()) esperarMemoria();
       log(`→ ${rol} de #${id} en ${repo.dir} con ${spec.texto} (intento ${n})…`);
       if (isDryRun()) {
         log(`[dry-run] ${spec.texto} en ${cwd} · prompt ${rel(promptFile)}`);
         return { rol, resultado: 'DRY_RUN', motor: spec.texto, informe: rel(informe), detalle: '' };
       }
-      const final = correrMotor(motor, { cwd, prompt, promptFile, modelo: spec.modelo, esfuerzo: spec.esfuerzo, dirsExtra: dirsExtra, env: entornoDe(repo) }, logBase);
+      const final = correrMotor(motor, { cwd, prompt, promptFile, modelo: spec.modelo, esfuerzo: spec.esfuerzo, dirsExtra: dirsExtra, env: entornoDe(repo, id) }, logBase);
       const res = rol === 'implementer' ? leerInformeImpl(informe, started) : leerDictamen(informe, started);
       if (res) return cerrar(res, spec.texto, headBefore);
       if (final.sinCuota) {
@@ -531,6 +544,20 @@ export function cmdQa(cfg: Config, id: number | null, flags: Flags): void {
     const merge = git(['merge', '--no-ff', '--no-edit', branch], dir, { allowFail: true });
     if (merge.status !== 0) {
       const files = git(['diff', '--name-only', '--diff-filter=U'], dir).stdout.trim();
+      // Lo resuelve el orquestador, sin esperar a la persona: el implementer del ticket trabaja dentro de la rama de pruebas.
+      if (!flags['sin-resolver'] && !isDryRun()) {
+        log(`Conflicto al mezclar ${branch} en ${branchQa} (${files}): lanzo al implementer de #${id} dentro de la rama de pruebas…`);
+        const texto = `Resuelve el conflicto de la mezcla de ${branch} en ${branchQa} (archivos: ${files}). Estás DENTRO de la rama de pruebas, con el merge a medias: conserva los cambios de ambos lados, \`git add\` y \`git commit\` (sin --no-verify), corre lint y los tests de esos archivos. No toques otra cosa.`;
+        const r = cmdTrabajar(cfg, id, { ...flags, rol: 'implementer', repo: repo.dir, 'en-qa': true, text: texto, json: false });
+        if (r.resultado === 'LISTO' && !dirtyIn(dir) && git(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], dir, { allowFail: true }).status !== 0) {
+          const hash = shortHead(dir);
+          updateItem(p, id, { discussion: firmar(cfg, repo, `Mezclado en ${branchQa} (${hash}) para la prueba manual (conflicto resuelto por el implementer).`) }, `comentario de la mezcla en ${branchQa}`);
+          record({ id, proyecto: p.nombre, repo: repo.dir, event: 'en-prueba', branch, hash });
+          log(`done -> #${id} mezclado en ${branchQa} de ${repo.dir} (${hash}) · conflicto resuelto`);
+          continue;
+        }
+        log(`El implementer no dejó el merge resuelto (${r.resultado}).`);
+      }
       fail(
         [
           `Conflicto al mezclar ${branch} en ${branchQa}:`,
@@ -546,6 +573,88 @@ export function cmdQa(cfg: Config, id: number | null, flags: Flags): void {
     log(`done -> #${id} mezclado en ${branchQa} de ${repo.dir} (${hash}) · carpeta ${dir}`);
   }
   actualizarGuia(cfg);
+  if (cfg.aceptacion.automatica && !flags['sin-aceptar']) cmdAceptar(cfg, {});
+}
+
+/* ---------------------------------------------------------------------- aceptar */
+
+/**
+ * Aceptación automática (sin `/qa-ok`): abre el PR aprobado (`pr --probado`) de los tickets que ya tienen
+ * reviewer APROBADO, `finish` y están mezclados en la rama de pruebas, en el orden en que se mezclaron.
+ * Reglas para que los PR no choquen entre sí:
+ *  - de a un PR por repo: no abre otro mientras uno nuestro siga activo (completado o abandonado libera);
+ *  - un ticket apilado (`--sobre`) espera a que el PR de su base haya entrado;
+ *  - con `exigirValidacionIa`, pide `PASÓ` con capturas; una validación `FALLÓ` bloquea siempre.
+ * Se corre solo al final de `qa`; también a mano (`aceptar`) para seguir la fila cuando entra un PR.
+ */
+export function cmdAceptar(cfg: Config, flags: Flags): void {
+  if (!cfg.aceptacion.automatica && !flags.forzar) {
+    log('aceptación automática apagada (orquestador.json → aceptacion.automatica).');
+    return;
+  }
+  const estados = boardState(readHistory());
+  const porProbar = estados.filter((t) => t.state === 'en-prueba' && !t.cleaned).sort((a, b) => a.since.localeCompare(b.since));
+  if (porProbar.length === 0) return log('aceptar: nada por aceptar.');
+  const prsDe = new Map<string, ReturnType<typeof prsPorRama>>();
+  const ocupados = new Set<string>();
+  const prsRepo = (p: ProyectoCfg, repo: RepoCfg) => {
+    if (!prsDe.has(repo.dir)) prsDe.set(repo.dir, prsPorRama(p, repo.repository));
+    return prsDe.get(repo.dir) ?? null;
+  };
+  // Un PR nuestro todavía activo ocupa su repo.
+  for (const t of estados.filter((e) => e.state === 'aceptado')) {
+    const p = proyectoDe(cfg, t.id, {});
+    const repo = p.repos.find((r) => r.dir === t.repo);
+    if (!repo) continue;
+    const rama = ticketBranch(repo, t.id);
+    if (rama && prsRepo(p, repo)?.get(rama)?.status === 'active') ocupados.add(repo.dir);
+  }
+  for (const t of porProbar) {
+    const p = proyectoDe(cfg, t.id, {});
+    const repo = p.repos.find((r) => r.dir === t.repo);
+    if (!repo) continue;
+    const etiqueta = `#${t.id} (${repo.dir})`;
+    if (ocupados.has(repo.dir)) {
+      log(`aceptar: ${etiqueta} espera: ya hay un PR activo en ${repo.dir}.`);
+      continue;
+    }
+    const sobre = sobreDe(t.id);
+    const ramaBase = sobre ? sobre.ramas[repo.dir] : undefined;
+    if (sobre && ramaBase && prsRepo(p, repo)?.get(ramaBase)?.status !== 'completed') {
+      log(`aceptar: ${etiqueta} espera: su base #${sobre.id} todavía no entra a ${p.ramaBase}.`);
+      continue;
+    }
+    const v = leerValidacion(t.id, repo);
+    if (v?.resultado === 'FALLÓ') {
+      log(`aceptar: ${etiqueta} no se acepta: la validación IA dice FALLÓ.`);
+      continue;
+    }
+    if (cfg.aceptacion.exigirValidacionIa && !(v?.resultado === 'PASÓ' && v.capturas.length > 0)) {
+      log(`aceptar: ${etiqueta} espera: falta validación IA en PASÓ con capturas.`);
+      continue;
+    }
+    // Los PR de la fila no se desarrollaron con los anteriores: antes de abrir, la rama se pone al día con la base
+    // del proyecto (también un apilado: su base ya entró, si no, arriba esperó).
+    const dir = worktreePath(repo, t.id);
+    if (existsSync(dir)) {
+      git(['fetch', '-q', 'origin'], repo.path, { allowFail: true });
+      const sync = sincronizarConBase(repo, dir, baseRef(repo, p.ramaBase), entornoDe(repo, t.id));
+      if (sync.estado === 'conflicto') {
+        log(`aceptar: ${etiqueta} choca con ${p.ramaBase} (${sync.archivos.join(', ') || sync.detalle}): trabajar ${t.id} --rol implementer --repo ${repo.dir} lo resuelve; después aceptar.`);
+        continue;
+      }
+      if (sync.estado === 'sucio') {
+        log(`aceptar: ${etiqueta} no se acepta: la carpeta tiene cambios sin confirmar.`);
+        continue;
+      }
+    }
+    try {
+      cmdPr(cfg, t.id, { ...flags, probado: true, repo: repo.dir });
+      ocupados.add(repo.dir);
+    } catch (error) {
+      log(`aceptar: ${etiqueta} no se pudo abrir: ${(error as Error).message}`);
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- pr */
@@ -568,7 +677,9 @@ export function cmdPr(cfg: Config, id: number, flags: Flags): void {
     assertAprobado(id, repo, where, branch);
     let tested: string | null = null;
     if (branchQa) {
-      if (!isAncestor(repo.path, branch, `refs/heads/${branchQa}`))
+      // Los merges de la base que se hicieron después de mezclar en qa no son código sin probar: cuentan los demás commits.
+      const sinProbar = git(['rev-list', '--no-merges', branch, `^refs/heads/${branchQa}`, `^${baseRef(repo, p.ramaBase)}`], repo.path).stdout.trim();
+      if (sinProbar !== '')
         fail(`${branch} tiene commits que no se probaron en ${branchQa}: qa ${id} y prueba otra vez.`);
       tested = shortHead(repo.path, `refs/heads/${branchQa}`);
     }
@@ -611,7 +722,12 @@ export function cmdPr(cfg: Config, id: number, flags: Flags): void {
     // Si la rama ya tiene un PR, no se abre otro: si sigue activo se empujan los commits nuevos (p. ej. la mezcla
     // de la base tras un conflicto); si ya se completó, no se empuja (recrearía la rama borrada).
     const previo = prOfBranch(p, repo.repository, branch);
-    const vivo = previo && previo.status !== 'abandoned' ? previo : null;
+    // Un PR ya completado no cuenta si la rama avanzó después de él: ese trabajo nuevo necesita su propio PR.
+    const avanzo =
+      previo?.status === 'completed' && Boolean(previo.sourceCommit) &&
+      Number(git(['rev-list', '--count', `${previo.sourceCommit}..${branch}`], repo.path).stdout.trim() || 0) > 0;
+    if (avanzo) log(`  ${repo.dir}: el PR ${previo?.pullRequestId} ya se completó, pero la rama tiene commits posteriores: se abre uno nuevo.`);
+    const vivo = previo && previo.status !== 'abandoned' && !avanzo ? previo : null;
     if (!vivo || vivo.status === 'active') gitWrite(['push', '-u', 'origin', branch], repo.path, `empujar ${branch}`);
     const pr =
       vivo ?? createPr(p, { repository: repo.repository, source: branch, title, description, workItem: id, autoComplete: Boolean(tested) });
