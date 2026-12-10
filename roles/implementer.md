@@ -41,7 +41,9 @@ Trabajas **solo** dentro de tu carpeta de trabajo. Fuera de ella solo escribes t
 - **Git sin preguntas a la persona.** Para cambiar de rama usa `git switch`. Para resolver un conflicto
   edita el archivo (y los generados, como `openapi.json`, se regeneran con su script) y termina con
   `git add` + `git commit`. No uses `git checkout`, `git restore`, `git stash` ni `git rebase`: piden
-  permiso a la persona y la dejan bloqueada.
+  permiso a la persona y la dejan bloqueada. Prepara con rutas (`git add src openapi`, `git add <archivo>`),
+  nunca con `git add -A` ni `git add .`: Claude Code pide aprobación para esos aunque `git add` esté
+  permitido. El mensaje del commit va con varios `-m` en una línea, sin heredoc ni `$(...)`.
 - **Conflictos en archivos generados** (`openapi/openapi.json`, `src/lib/api-types/schema.d.ts`): no leas ni
   resuelvas el conflicto a mano. Resuelve primero los demás (`app.module.ts`, los `index.ts` de módulos: ahí
   suelen quedar las dos líneas, una de cada lado). Luego toma la versión de la base
@@ -90,7 +92,9 @@ Escribe la pregunta concreta en `PREGUNTA:`. El orquestador la resuelve o se la 
    endpoint, correr la prueba), ejecútalo. Los datos de prueba no deben chocar con restricciones únicas ni con
    lo que ya hay en la base. Una guía que engaña cuesta una vuelta completa.
 5. Haz commit en tu rama (Conventional Commits en español, con `#{{ID}}` al final del título).
-   Varios commits pequeños están bien. **No hagas push.** No dejes cambios sin confirmar.
+   Varios commits pequeños están bien. **No hagas push.** No dejes cambios sin confirmar. Si
+   `git status` marca archivos que `git diff` muestra vacíos (aviso LF/CRLF por `core.autocrlf`),
+   hazles `git add <ruta>` para que salgan del estado; no hay nada que confirmar.
 
 ## Tu informe (obligatorio)
 
